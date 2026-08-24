@@ -3,9 +3,9 @@
 Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (works across monitors).
 
 ```text
-        Super+1 │ Super+3          1+2 = left half     1+3 = top half
-        ────────┼────────          3+4 = right half    2+4 = bottom half
-        Super+2 │ Super+4          1+4, or all four    = whole monitor
+        Super+1 │ Super+3          1+2 = left half      1+3 = top half
+        ────────┼────────          3+4 = right half     2+4 = bottom half
+        Super+2 │ Super+4          1+4 = maximise       2+3 = minimise
 ```
 
 ## Parts
@@ -18,7 +18,7 @@ Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (
 ## Requirements
 
 - Linux
-- X11 
+- X11
 - EWMH window manager (tested on xfwm4)
 - XFCE for the shortcuts
 - Python 3
@@ -50,14 +50,15 @@ Everything happens on the monitor the window is already on. The numbers are not 
 
 ## Chords
 
-| Chord           | Result        |
-|-----------------|---------------|
-| `Super+1+2`     | left half     |
-| `Super+3+4`     | right half    |
-| `Super+1+3`     | top half      |
-| `Super+2+4`     | bottom half   |
-| `Super+1+4`     | whole monitor |
-| `Super+1+2+3+4` | whole monitor |
+| Chord           | Result      |
+|-----------------|-------------|
+| `Super+1+2`     | left half   |
+| `Super+3+4`     | right half  |
+| `Super+1+3`     | top half    |
+| `Super+2+4`     | bottom half |
+| `Super+1+4`     | maximise    |
+| `Super+2+3`     | minimise    |
+| `Super+1+2+3+4` | maximise    |
 
 ## Arrows
 
@@ -67,7 +68,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 | full width                 | left half, rows kept                                    |
 | right half                 | left half, rows kept                                    |
 | left half  at the edge     | the monitor to the left, entering as its **right** half |
-| left half, no monitor left | grows to full width                                     |
+| left half, no monitor left | left half, top to bottom                                |
 
 ## Tuning
 

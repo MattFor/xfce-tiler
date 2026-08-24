@@ -20,6 +20,7 @@ STATE = os.path.join(RUNTIME, "tile-wm.state")
 
 # quadrant -> (column, row)
 QUAD = {1: (0, 0), 2: (0, 1), 3: (1, 0), 4: (1, 1)}
+MINIMIZE = {2, 3}
 
 Display, Window, Atom = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong
 
@@ -312,24 +313,29 @@ def neighbour(idx, direction, areas):
 
 	return None
 
+
 def cell_rect(area, cols, rows):
 	halves_x = [area.x, area.x + area.w // 2, area.x2]
 	halves_y = [area.y, area.y + area.h // 2, area.y2]
+
 	x, x2 = halves_x[cols[0]], halves_x[cols[1]]
 	y, y2 = halves_y[rows[0]], halves_y[rows[1]]
+
 	if GAP:
 		x += GAP if cols[0] == 0 else GAP // 2
 		x2 -= GAP if cols[1] == 2 else GAP - GAP // 2
 		y += GAP if rows[0] == 0 else GAP // 2
 		y2 -= GAP if rows[1] == 2 else GAP - GAP // 2
+
 	return Rect(x, y, x2 - x, y2 - y)
 
 
 def detect_cell(frame, area):
 	"""Which grid cell the window currently occupies"""
+	spans = []
+
 	mx = area.x + area.w // 2
 	my = area.y + area.h // 2
-	spans = []
 
 	for lo, hi, size in ((area.x, mx, mx - area.x), (mx, area.x2, area.x2 - mx)):
 		spans.append(overlap(frame.x, frame.x2, lo, hi) / float(size or 1))
@@ -346,7 +352,6 @@ def detect_cell(frame, area):
 		return None, None
 
 	return (cols[0], cols[-1] + 1), (rows[0], rows[-1] + 1)
-
 
 
 def active_window():
@@ -392,6 +397,11 @@ def unmaximize(win):
 		time.sleep(0.02)
 
 
+def minimize(win):
+	send_message(win, "WM_CHANGE_STATE", 3)
+	x11.XSync(dpy, False)
+
+
 def place(win, target):
 	unmaximize(win)
 	_, (l, r, t, b) = frame_rect(win)
@@ -411,7 +421,6 @@ def place(win, target):
 	x11.XSync(dpy, False)
 
 
-
 def read_state():
 	try:
 		with open(STATE) as f:
@@ -425,7 +434,6 @@ def write_state(st):
 	with open(tmp, "w") as f:
 		json.dump(st, f)
 	os.replace(tmp, STATE)
-
 
 
 def cmd_quad(n):
@@ -458,6 +466,11 @@ def cmd_quad(n):
 
 			time.sleep(0.01)
 
+	if keys == MINIMIZE:
+		minimize(win)
+		write_state({"t": time.time(), "win": win, "keys": sorted(keys)})
+		return
+
 	areas = work_areas()
 	frame, _ = frame_rect(win)
 	idx = monitor_of(frame, areas)
@@ -482,19 +495,19 @@ def cmd_dir(direction):
 	span = cols if horiz else rows
 	other = rows if horiz else cols
 
-	if span is None or other is None:                       # untiled: half in that direction
+	if span is None or other is None:  # untiled: half in that direction
 		span, other = ((0, 1) if near else (1, 2)), (0, 2)
-	elif span == (0, 2):                                    # full axis: shrink to that half
+	elif span == (0, 2):  # full axis: shrink to that half
 		span = (0, 1) if near else (1, 2)
-	elif span == ((1, 2) if near else (0, 1)):              # opposite half: cross over
+	elif span == ((1, 2) if near else (0, 1)):  # opposite half: cross over
 		span = (0, 1) if near else (1, 2)
-	else:                                                   # already at that edge
+	else:  # already at that edge
 		nb = neighbour(idx, direction, areas)
 		if nb is not None:
 			idx = nb
-			span = (1, 2) if near else (0, 1)               # enter from the far side
+			span = (1, 2) if near else (0, 1)  # enter from the far side
 		else:
-			span = (0, 2)                                   # no monitor there: fill the axis
+			other = (0, 2)  # no monitor there: fill the other axis
 
 	cols, rows = (span, other) if horiz else (other, span)
 	place(win, cell_rect(areas[idx], cols, rows))
@@ -523,14 +536,19 @@ def cmd_center():
 def cmd_status():
 	areas = work_areas()
 	print("screen      : %dx%d" % screen_size())
+
 	for i, (m, a) in enumerate(zip(monitors(), areas)):
 		print("monitor %d   : %s   work area %s" % (i, m, a))
+
 	win = active_window()
+
 	if not win:
 		print("active      : none")
 		return
+
 	frame, fe = frame_rect(win)
 	idx = monitor_of(frame, areas)
+
 	print("active      : 0x%08x  frame %s  extents l%d r%d t%d b%d" % (win, frame, fe[0], fe[1], fe[2], fe[3]))
 	print("on monitor  : %d   cell %s" % (idx, detect_cell(frame, areas[idx])))
 
@@ -539,9 +557,11 @@ def main():
 	args = sys.argv[1:]
 	if not args:
 		sys.exit(__doc__)
+
 	cmd = args[0]
 	lock = open(LOCK, "w")
 	fcntl.flock(lock, fcntl.LOCK_EX)
+
 	if cmd == "quad" and len(args) > 1 and args[1] in "1234":
 		cmd_quad(int(args[1]))
 	elif cmd == "dir" and len(args) > 1 and args[1] in ("left", "right", "up", "down"):
