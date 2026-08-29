@@ -18,9 +18,39 @@ RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache")
 LOCK = os.path.join(RUNTIME, "tile-wm.lock")
 STATE = os.path.join(RUNTIME, "tile-wm.state")
 
+USAGE = """usage: tile <command>
+
+  slot 1-4 - tile into quadrant N; focus the Nth window on the taskbar instead while Tab is held down
+  focus 1-4 - focus the Nth window on the taskbar
+  quad 1-4 - tile into quadrant N (hold several to span their bounding box)
+  dir <left|right|up|down>
+  full
+  center
+  status
+"""
+
 # quadrant -> (column, row)
 QUAD = {1: (0, 0), 2: (0, 1), 3: (1, 0), 4: (1, 1)}
 MINIMIZE = {2, 3}
+
+SLOTS = ("1", "2", "3", "4")
+
+# Window types the panel's task list never shows.
+SKIP_TYPES = (
+	"_NET_WM_WINDOW_TYPE_DESKTOP",
+	"_NET_WM_WINDOW_TYPE_DOCK",
+	"_NET_WM_WINDOW_TYPE_TOOLBAR",
+	"_NET_WM_WINDOW_TYPE_MENU",
+	"_NET_WM_WINDOW_TYPE_SPLASH",
+	"_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+	"_NET_WM_WINDOW_TYPE_POPUP_MENU",
+	"_NET_WM_WINDOW_TYPE_TOOLTIP",
+	"_NET_WM_WINDOW_TYPE_NOTIFICATION",
+	"_NET_WM_WINDOW_TYPE_COMBO",
+	"_NET_WM_WINDOW_TYPE_DND"
+)
+
+ALL_DESKTOPS = 0xFFFFFFFF
 
 Display, Window, Atom = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong
 
@@ -481,6 +511,50 @@ def cmd_quad(n):
 	write_state({"t": time.time(), "win": win, "keys": sorted(keys)})
 
 
+def taskbar_windows():
+	"""Windows the panel lists, in the order it lists them."""
+
+	clients = prop(root, "_NET_CLIENT_LIST") or []
+	cur = prop(root, "_NET_CURRENT_DESKTOP")
+	cur = cur[0] if cur else 0
+	skip = {atom(t) for t in SKIP_TYPES}
+	out = []
+
+	for c in clients:
+		if skip & set(prop(c, "_NET_WM_WINDOW_TYPE") or []):
+			continue
+
+		if atom("_NET_WM_STATE_SKIP_TASKBAR") in (prop(c, "_NET_WM_STATE") or []):
+			continue
+
+		d = prop(c, "_NET_WM_DESKTOP")
+		if d and d[0] != cur and d[0] != ALL_DESKTOPS:
+			continue
+
+		out.append(c)
+
+	return out
+
+
+def cmd_focus(n):
+	wins = taskbar_windows()
+
+	if not 1 <= n <= len(wins):
+		return
+
+	send_message(wins[n - 1], "_NET_ACTIVE_WINDOW", 2, 0, 0)
+	write_state({})
+
+
+def cmd_slot(n):
+	tab = keycode("Tab")
+
+	if tab and keys_held({tab}):
+		cmd_focus(n)
+	else:
+		cmd_quad(n)
+
+
 def cmd_dir(direction):
 	win = active_window()
 	if not win:
@@ -556,14 +630,18 @@ def cmd_status():
 def main():
 	args = sys.argv[1:]
 	if not args:
-		sys.exit(__doc__)
+		sys.exit(USAGE)
 
 	cmd = args[0]
 	lock = open(LOCK, "w")
 	fcntl.flock(lock, fcntl.LOCK_EX)
 
-	if cmd == "quad" and len(args) > 1 and args[1] in "1234":
+	if cmd == "quad" and len(args) > 1 and args[1] in SLOTS:
 		cmd_quad(int(args[1]))
+	elif cmd == "slot" and len(args) > 1 and args[1] in SLOTS:
+		cmd_slot(int(args[1]))
+	elif cmd == "focus" and len(args) > 1 and args[1] in SLOTS:
+		cmd_focus(int(args[1]))
 	elif cmd == "dir" and len(args) > 1 and args[1] in ("left", "right", "up", "down"):
 		cmd_dir(args[1])
 	elif cmd == "full":
@@ -573,7 +651,7 @@ def main():
 	elif cmd == "status":
 		cmd_status()
 	else:
-		sys.exit(__doc__)
+		sys.exit(USAGE)
 
 
 if __name__ == "__main__":

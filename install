@@ -3,7 +3,7 @@
 # Install xfce-tiler for the current user.
 #
 #   ./install                 into ~/.local/bin
-#   ./install --shortcuts     bind Super+1..4 and Super+arrows
+#   ./install --shortcuts     bind Super+1..4, Super+arrows and Super+Tab
 #   ./install --all           all of the above
 #   ./install --dry-run       print what would happen
 
@@ -16,10 +16,10 @@ STAMP="$(date +%Y%m%d%H%M%S)"
 SCRIPTS="tile"
 
 # key:arguments bound as "$BIN/tile <arguments>"
-BINDINGS="<Super>1:quad 1
-<Super>2:quad 2
-<Super>3:quad 3
-<Super>4:quad 4
+BINDINGS="<Super>1:slot 1
+<Super>2:slot 2
+<Super>3:slot 3
+<Super>4:slot 4
 <Super>Left:dir left
 <Super>Right:dir right
 <Super>Up:dir up
@@ -116,6 +116,23 @@ if [ "$DO_SHORTCUTS" = 1 ]; then
                 say "  FAILED to bind $key; add it by hand: $BIN/tile $args"
             fi
         done
+
+        if [ "$DRY" = 1 ]; then
+            say "  would free <Super>Tab from xfwm4 so tile can read it as a chord"
+        else
+            xfconf-query -c xfce4-keyboard-shortcuts \
+                         -p "/xfwm4/custom/<Super>Tab" -n -t string -s "empty" \
+                         >/dev/null 2>&1 || true
+            xfconf-query -c xfce4-keyboard-shortcuts \
+                         -p "/commands/custom/<Super>Tab" -r >/dev/null 2>&1 || true
+            if xfconf-query -c xfce4-keyboard-shortcuts \
+                            -p "/commands/custom/<Super>Tab" -n -t string -s "/bin/true" \
+                            >/dev/null 2>&1; then
+                say "  <Super>Tab -> swallowed (chord modifier for Super+Tab+1..4)"
+            else
+                say "  FAILED to swallow <Super>Tab; Tab may reach the focused app :("
+            fi
+        fi
     fi
 else
     say "XFCE shortcuts NOT created. ./install --shortcuts, or bind them by hand in"
