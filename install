@@ -3,7 +3,7 @@
 # Install xfce-tiler for the current user.
 #
 #   ./install                 into ~/.local/bin
-#   ./install --shortcuts     bind Super+1..4, Super+arrows and Super+Tab
+#   ./install --shortcuts     bind Super+1..5, Super+arrows and Super+Tab
 #   ./install --all           all of the above
 #   ./install --dry-run       print what would happen
 
@@ -20,6 +20,7 @@ BINDINGS="<Super>1:slot 1
 <Super>2:slot 2
 <Super>3:slot 3
 <Super>4:slot 4
+<Super>5:slot 5
 <Super>Left:dir left
 <Super>Right:dir right
 <Super>Up:dir up
@@ -31,9 +32,9 @@ DRY=0
 for arg in "$@"; do
     case "$arg" in
         --shortcuts) DO_SHORTCUTS=1 ;;
-        --all)       DO_SHORTCUTS=1 ;;
-        --dry-run|-n) DRY=1 ;;
-        --help|-h)
+        --all) DO_SHORTCUTS=1 ;;
+        --dry-run | -n) DRY=1 ;;
+        --help | -h)
             sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
@@ -74,7 +75,10 @@ PY
 say "Installing scripts into $BIN"
 run mkdir -p "$BIN"
 for s in $SCRIPTS; do
-    [ -f "$SRC/$s" ] || { say "  MISSING in repo: $s"; continue; }
+    [ -f "$SRC/$s" ] || {
+        say "  MISSING in repo: $s"
+        continue
+    }
     backup "$BIN/$s" "$SRC/$s"
     run cp "$SRC/$s" "$BIN/$s"
     run chmod +x "$BIN/$s"
@@ -83,8 +87,9 @@ done
 
 case ":$PATH:" in
     *":$BIN:"*) ;;
-    *) say "NOTE: $BIN is not on PATH. Shortcuts use full path, so they"
-       say "      still work, but 'tile' will not run from shell." ;;
+    *)
+        say "NOTE: $BIN is not on PATH. Shortcuts use full path, so they still work, but 'tile' will not run from shell."
+        ;;
 esac
 
 if [ "$DO_SHORTCUTS" = 1 ]; then
@@ -104,13 +109,13 @@ if [ "$DO_SHORTCUTS" = 1 ]; then
 
             old="$(xfconf-query -c xfce4-keyboard-shortcuts -p "$prop" 2>/dev/null || true)"
             case "$old" in
-                ""|*"/tile "*) ;;
+                "" | *"/tile "*) ;;
                 *) say "  NOTE: $key was bound to '$old', replacing it" ;;
             esac
 
             xfconf-query -c xfce4-keyboard-shortcuts -p "$prop" -r >/dev/null 2>&1 || true
             if xfconf-query -c xfce4-keyboard-shortcuts -p "$prop" \
-                            -n -t string -s "$BIN/tile $args" >/dev/null 2>&1; then
+                -n -t string -s "$BIN/tile $args" >/dev/null 2>&1; then
                 say "  $key -> tile $args"
             else
                 say "  FAILED to bind $key; add it by hand: $BIN/tile $args"
@@ -121,14 +126,14 @@ if [ "$DO_SHORTCUTS" = 1 ]; then
             say "  would free <Super>Tab from xfwm4 so tile can read it as a chord"
         else
             xfconf-query -c xfce4-keyboard-shortcuts \
-                         -p "/xfwm4/custom/<Super>Tab" -n -t string -s "empty" \
-                         >/dev/null 2>&1 || true
+                -p "/xfwm4/custom/<Super>Tab" -n -t string -s "empty" \
+                >/dev/null 2>&1 || true
             xfconf-query -c xfce4-keyboard-shortcuts \
-                         -p "/commands/custom/<Super>Tab" -r >/dev/null 2>&1 || true
+                -p "/commands/custom/<Super>Tab" -r >/dev/null 2>&1 || true
             if xfconf-query -c xfce4-keyboard-shortcuts \
-                            -p "/commands/custom/<Super>Tab" -n -t string -s "/bin/true" \
-                            >/dev/null 2>&1; then
-                say "  <Super>Tab -> swallowed (chord modifier for Super+Tab+1..4)"
+                -p "/commands/custom/<Super>Tab" -n -t string -s "/bin/true" \
+                >/dev/null 2>&1; then
+                say "  <Super>Tab -> swallowed (chord modifier for Super+Tab+1..5)"
             else
                 say "  FAILED to swallow <Super>Tab; Tab may reach the focused app :("
             fi

@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 
+from __future__ import annotations
+
+import array
+import ctypes
+import ctypes.util
+import fcntl
+import json
 import os
 import sys
 import time
-import json
-import fcntl
-import ctypes
-import ctypes.util
+from collections.abc import Callable
+from typing import Protocol, TypedDict, cast, final
 
 GAP = int(float(os.environ.get("TILE_GAP", "0")))
 CHORD_WAIT = float(os.environ.get("TILE_CHORD_WAIT", "0.08"))
 CHORD_HOLD = float(os.environ.get("TILE_CHORD_HOLD", "0.45"))
 GTK_SHADOW = os.environ.get("TILE_GTK_SHADOW", "0") == "1"
 WRAP = os.environ.get("TILE_WRAP", "0") == "1"
+STEP = float(os.environ.get("TILE_STEP", "0.05"))
+CENTER_W = float(os.environ.get("TILE_CENTER_W", "0.84"))
+CENTER_H = float(os.environ.get("TILE_CENTER_H", "0.76"))
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache")
 LOCK = os.path.join(RUNTIME, "tile-wm.lock")
@@ -20,12 +28,13 @@ STATE = os.path.join(RUNTIME, "tile-wm.state")
 
 USAGE = """usage: tile <command>
 
-  slot 1-4 - tile into quadrant N; focus the Nth window on the taskbar instead while Tab is held down
-  focus 1-4 - focus the Nth window on the taskbar
+  slot 1-5 - tile into quadrant N (5 snaps to the centre shape); focus the Nth window on the taskbar instead while Tab is held down
+  focus 1-5 - focus the Nth window on the taskbar
   quad 1-4 - tile into quadrant N (hold several to span their bounding box)
-  dir <left|right|up|down>
+  dir <left|right|up|down> - step the window; resize it instead while 5 is held down
+  resize <left|right|up|down> - centred; up/down grow/shrink every side, left/right narrow/widen
   full
-  center
+  center - centre, size kept
   status
 """
 
@@ -33,7 +42,9 @@ USAGE = """usage: tile <command>
 QUAD = {1: (0, 0), 2: (0, 1), 3: (1, 0), 4: (1, 1)}
 MINIMIZE = {2, 3}
 
-SLOTS = ("1", "2", "3", "4")
+QUADS = ("1", "2", "3", "4")
+SLOTS = QUADS + ("5",)
+DIRECTIONS = ("left", "right", "up", "down")
 
 # Window types the panel's task list never shows.
 SKIP_TYPES = (
@@ -47,52 +58,91 @@ SKIP_TYPES = (
 	"_NET_WM_WINDOW_TYPE_TOOLTIP",
 	"_NET_WM_WINDOW_TYPE_NOTIFICATION",
 	"_NET_WM_WINDOW_TYPE_COMBO",
-	"_NET_WM_WINDOW_TYPE_DND"
+	"_NET_WM_WINDOW_TYPE_DND",
 )
 
 ALL_DESKTOPS = 0xFFFFFFFF
 
-Display, Window, Atom = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong
+# (start, end) half-indices along one axis of the 2x2 grid
+Span = tuple[int, int]
 
-x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
-x11.XOpenDisplay.restype, x11.XOpenDisplay.argtypes = Display, [ctypes.c_char_p]
-x11.XDefaultRootWindow.restype, x11.XDefaultRootWindow.argtypes = Window, [Display]
-x11.XInternAtom.restype = Atom
-x11.XInternAtom.argtypes = [Display, ctypes.c_char_p, ctypes.c_int]
-x11.XGetWindowProperty.argtypes = [
-	Display, Window, Atom, ctypes.c_long, ctypes.c_long, ctypes.c_int, Atom,
+Display, Window, Atom = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong
+Longs5 = ctypes.c_long * 5
+
+
+class X11(Protocol):
+	"""The libX11 calls used here, as the argtypes/restype below make ctypes return them."""
+
+	def XOpenDisplay(self, name: bytes | None, /) -> int | None: ...
+	def XDefaultRootWindow(self, dpy: int, /) -> int: ...
+	def XInternAtom(self, dpy: int, name: bytes, only_if_exists: bool, /) -> int: ...
+	def XGetWindowProperty(
+		self, dpy: int, win: int, prop: int, offset: int, length: int, delete: bool, req_type: int, /, *out: object
+	) -> int: ...
+	def XFree(self, data: object, /) -> None: ...
+	def XFlush(self, dpy: int, /) -> None: ...
+	def XSync(self, dpy: int, discard: bool, /) -> None: ...
+	def XQueryKeymap(self, dpy: int, keys: object, /) -> None: ...
+	def XStringToKeysym(self, name: bytes, /) -> int: ...
+	def XKeysymToKeycode(self, dpy: int, keysym: int, /) -> int: ...
+	def XGetGeometry(self, dpy: int, win: int, /, *out: object) -> None: ...
+	def XTranslateCoordinates(self, dpy: int, src: int, dst: int, x: int, y: int, /, *out: object) -> None: ...
+	def XSendEvent(self, dpy: int, win: int, propagate: bool, mask: int, event: object, /) -> None: ...
+
+
+libx11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+libx11.XOpenDisplay.restype, libx11.XOpenDisplay.argtypes = Display, [ctypes.c_char_p]
+libx11.XDefaultRootWindow.restype, libx11.XDefaultRootWindow.argtypes = Window, [Display]
+libx11.XInternAtom.restype = Atom
+libx11.XInternAtom.argtypes = [Display, ctypes.c_char_p, ctypes.c_int]
+libx11.XGetWindowProperty.argtypes = [
+	Display,
+	Window,
+	Atom,
+	ctypes.c_long,
+	ctypes.c_long,
+	ctypes.c_int,
+	Atom,
 	ctypes.POINTER(Atom),
 	ctypes.POINTER(ctypes.c_int),
 	ctypes.POINTER(ctypes.c_ulong),
 	ctypes.POINTER(ctypes.c_ulong),
-	ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte))
+	ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte)),
 ]
-x11.XFree.argtypes = [ctypes.c_void_p]
-x11.XFlush.argtypes = [Display]
-x11.XSync.argtypes = [Display, ctypes.c_int]
-x11.XQueryKeymap.argtypes = [Display, ctypes.c_char * 32]
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
-x11.XKeysymToKeycode.restype = ctypes.c_ubyte
-x11.XKeysymToKeycode.argtypes = [Display, ctypes.c_ulong]
-x11.XGetGeometry.argtypes = [
-	Display, Window,
+libx11.XFree.restype, libx11.XFree.argtypes = None, [ctypes.c_void_p]
+libx11.XFlush.restype, libx11.XFlush.argtypes = None, [Display]
+libx11.XSync.restype, libx11.XSync.argtypes = None, [Display, ctypes.c_int]
+libx11.XQueryKeymap.restype, libx11.XQueryKeymap.argtypes = None, [Display, ctypes.c_char * 32]
+libx11.XStringToKeysym.restype = ctypes.c_ulong
+libx11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+libx11.XKeysymToKeycode.restype = ctypes.c_ubyte
+libx11.XKeysymToKeycode.argtypes = [Display, ctypes.c_ulong]
+libx11.XGetGeometry.restype = None
+libx11.XGetGeometry.argtypes = [
+	Display,
+	Window,
 	ctypes.POINTER(Window),
 	ctypes.POINTER(ctypes.c_int),
 	ctypes.POINTER(ctypes.c_int),
 	ctypes.POINTER(ctypes.c_uint),
 	ctypes.POINTER(ctypes.c_uint),
 	ctypes.POINTER(ctypes.c_uint),
-	ctypes.POINTER(ctypes.c_uint)
+	ctypes.POINTER(ctypes.c_uint),
 ]
-x11.XTranslateCoordinates.argtypes = [
-	Display, Window, Window, ctypes.c_int, ctypes.c_int,
+libx11.XTranslateCoordinates.restype = None
+libx11.XTranslateCoordinates.argtypes = [
+	Display,
+	Window,
+	Window,
+	ctypes.c_int,
+	ctypes.c_int,
 	ctypes.POINTER(ctypes.c_int),
 	ctypes.POINTER(ctypes.c_int),
-	ctypes.POINTER(Window)
+	ctypes.POINTER(Window),
 ]
 
 
+@final
 class XClientMessageEvent(ctypes.Structure):
 	_fields_ = [
 		("type", ctypes.c_int),
@@ -102,39 +152,50 @@ class XClientMessageEvent(ctypes.Structure):
 		("window", Window),
 		("message_type", Atom),
 		("format", ctypes.c_int),
-		("data", ctypes.c_long * 5)
+		("data", Longs5),
 	]
 
 
+@final
 class XEvent(ctypes.Union):
-	_fields_ = [
-		("type", ctypes.c_int),
-		("xclient", XClientMessageEvent),
-		("pad", ctypes.c_long * 24)
-	]
+	_fields_ = [("type", ctypes.c_int), ("xclient", XClientMessageEvent), ("pad", ctypes.c_long * 24)]
 
 
-x11.XSendEvent.argtypes = [Display, Window, ctypes.c_int, ctypes.c_long, ctypes.POINTER(XEvent)]
+libx11.XSendEvent.restype = None
+libx11.XSendEvent.argtypes = [Display, Window, ctypes.c_int, ctypes.c_long, ctypes.POINTER(XEvent)]
 
-dpy = x11.XOpenDisplay(None)
-if not dpy:
-	sys.exit("tile: cannot open X display")
+x11 = cast(X11, cast(object, libx11))
+
+dpy = x11.XOpenDisplay(None) or sys.exit("tile: cannot open X display")
 root = x11.XDefaultRootWindow(dpy)
 
-_atoms = {}
+_atoms: dict[str, int] = {}
 
 
-def atom(name):
+def atom(name: str) -> int:
 	if name not in _atoms:
 		_atoms[name] = x11.XInternAtom(dpy, name.encode(), False)
 	return _atoms[name]
 
 
-def prop(win, name):
+def prop(win: int, name: str) -> list[int] | None:
 	at, fmt = Atom(), ctypes.c_int()
 	n, rem = ctypes.c_ulong(), ctypes.c_ulong()
 	data = ctypes.POINTER(ctypes.c_ubyte)()
-	rc = x11.XGetWindowProperty(dpy, win, atom(name), 0, 1024, False, 0, ctypes.byref(at), ctypes.byref(fmt), ctypes.byref(n), ctypes.byref(rem), ctypes.byref(data))
+	rc = x11.XGetWindowProperty(
+		dpy,
+		win,
+		atom(name),
+		0,
+		1024,
+		False,
+		0,
+		ctypes.byref(at),
+		ctypes.byref(fmt),
+		ctypes.byref(n),
+		ctypes.byref(rem),
+		ctypes.byref(data),
+	)
 
 	if rc != 0 or not data:
 		return None
@@ -142,109 +203,161 @@ def prop(win, name):
 	out = None
 
 	if fmt.value == 32:
-		arr = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))
-		out = [arr[i] for i in range(n.value)]
+		# Xlib returns format-32 items back as sign-extended longs
+		# Mask them back to CARD32 (0xFFFFFFFF = all desktops)
+		raw = ctypes.string_at(data, n.value * ctypes.sizeof(ctypes.c_ulong))
+		out = [v & 0xFFFFFFFF for v in array.array("L", raw)]
 
 	x11.XFree(data)
 
 	return out
 
 
-def send_message(win, msg, *data):
-	ev = XEvent()
-	ev.xclient.type = 33  # ClientMessage
-	ev.xclient.serial = 0
-	ev.xclient.send_event = True
-	ev.xclient.display = dpy
-	ev.xclient.window = win
-	ev.xclient.message_type = atom(msg)
-	ev.xclient.format = 32
-
-	for i in range(5):
-		ev.xclient.data[i] = data[i] if i < len(data) else 0
+def send_message(win: int, msg: str, *data: int) -> None:
+	ev = XEvent(
+		xclient=XClientMessageEvent(
+			type=33,  # ClientMessage
+			serial=0,
+			send_event=True,
+			display=dpy,
+			window=win,
+			message_type=atom(msg),
+			format=32,
+			data=Longs5(*data),
+		)
+	)
 
 	mask = (1 << 19) | (1 << 20)  # SubstructureNotify | SubstructureRedirect
 	x11.XSendEvent(dpy, root, False, mask, ctypes.byref(ev))
 	x11.XFlush(dpy)
 
 
-def geometry(win):
+def geometry(win: int) -> tuple[int, int, int, int]:
 	"""Absolute (x, y, w, h) of the window's client area."""
 	r = Window()
 	xx, yy = ctypes.c_int(), ctypes.c_int()
 	w, h = ctypes.c_uint(), ctypes.c_uint()
 	bw, d = ctypes.c_uint(), ctypes.c_uint()
-	x11.XGetGeometry(dpy, win, ctypes.byref(r), ctypes.byref(xx), ctypes.byref(yy), ctypes.byref(w), ctypes.byref(h), ctypes.byref(bw), ctypes.byref(d))
+	x11.XGetGeometry(
+		dpy,
+		win,
+		ctypes.byref(r),
+		ctypes.byref(xx),
+		ctypes.byref(yy),
+		ctypes.byref(w),
+		ctypes.byref(h),
+		ctypes.byref(bw),
+		ctypes.byref(d),
+	)
 	ax, ay, child = ctypes.c_int(), ctypes.c_int(), Window()
 	x11.XTranslateCoordinates(dpy, win, root, 0, 0, ctypes.byref(ax), ctypes.byref(ay), ctypes.byref(child))
 	return ax.value, ay.value, w.value, h.value
 
 
-def keys_held(codes):
+def keys_held(codes: set[int]) -> set[int]:
 	buf = (ctypes.c_char * 32)()
 	x11.XQueryKeymap(dpy, buf)
-	raw = bytes(bytearray(buf))
+	raw = buf.raw
 	return {c for c in codes if raw[c >> 3] & (1 << (c & 7))}
 
 
-def keycode(name):
+def keycode(name: str) -> int:
 	return x11.XKeysymToKeycode(dpy, x11.XStringToKeysym(name.encode()))
 
 
+def held(name: str) -> bool:
+	code = keycode(name)
+	return bool(code and keys_held({code}))
+
+
+@final
 class Rect:
 	__slots__ = ("x", "y", "w", "h")
 
-	def __init__(self, x, y, w, h):
+	def __init__(self, x: float, y: float, w: float, h: float) -> None:
 		self.x, self.y, self.w, self.h = int(x), int(y), int(w), int(h)
 
 	@property
-	def x2(self):
+	def x2(self) -> int:
 		return self.x + self.w
 
 	@property
-	def y2(self):
+	def y2(self) -> int:
 		return self.y + self.h
 
 	@property
-	def cx(self):
+	def cx(self) -> float:
 		return self.x + self.w / 2.0
 
 	@property
-	def cy(self):
+	def cy(self) -> float:
 		return self.y + self.h / 2.0
 
-	def __repr__(self):
+	def spec(self) -> str:
+		"""X geometry spec, WxH+X+Y."""
 		return "%dx%d+%d+%d" % (self.w, self.h, self.x, self.y)
 
 
-def overlap(a1, a2, b1, b2):
+def overlap(a1: float, a2: float, b1: float, b2: float) -> float:
 	return max(0, min(a2, b2) - max(a1, b1))
 
 
-def screen_size():
+def screen_size() -> tuple[int, int]:
 	r = Window()
 	xx, yy = ctypes.c_int(), ctypes.c_int()
 	w, h = ctypes.c_uint(), ctypes.c_uint()
 	bw, d = ctypes.c_uint(), ctypes.c_uint()
-	x11.XGetGeometry(dpy, root, ctypes.byref(r), ctypes.byref(xx), ctypes.byref(yy), ctypes.byref(w), ctypes.byref(h), ctypes.byref(bw), ctypes.byref(d))
+	x11.XGetGeometry(
+		dpy,
+		root,
+		ctypes.byref(r),
+		ctypes.byref(xx),
+		ctypes.byref(yy),
+		ctypes.byref(w),
+		ctypes.byref(h),
+		ctypes.byref(bw),
+		ctypes.byref(d),
+	)
 	return w.value, h.value
 
 
-def monitors():
+@final
+class ScreenInfo(ctypes.Structure):
+	_fields_ = [
+		("screen_number", ctypes.c_int),
+		("x_org", ctypes.c_short),
+		("y_org", ctypes.c_short),
+		("width", ctypes.c_short),
+		("height", ctypes.c_short),
+	]
+
+
+class ScreenInfoView(Protocol):
+	"""What reading a ScreenInfo field gives back."""
+
+	x_org: int
+	y_org: int
+	width: int
+	height: int
+
+
+class ScreenInfos(Protocol):
+	"""The POINTER(ScreenInfo) XineramaQueryScreens returns; NULL is falsy."""
+
+	def __bool__(self) -> bool: ...
+	def __getitem__(self, i: int, /) -> ScreenInfoView: ...
+
+
+class Xinerama(Protocol):
+	def XineramaQueryScreens(self, dpy: int, count: object, /) -> ScreenInfos: ...
+
+
+def monitors() -> list[Rect]:
 	try:
-		xin = ctypes.CDLL(ctypes.util.find_library("Xinerama"))
-
-		class ScreenInfo(ctypes.Structure):
-			_fields_ = [
-				("screen_number", ctypes.c_int),
-				("x_org", ctypes.c_short),
-				("y_org", ctypes.c_short),
-				("width", ctypes.c_short),
-				("height", ctypes.c_short)
-			]
-
-		xin.XineramaQueryScreens.restype = ctypes.POINTER(ScreenInfo)
-		xin.XineramaQueryScreens.argtypes = [Display, ctypes.POINTER(ctypes.c_int)]
+		libxin = ctypes.CDLL(ctypes.util.find_library("Xinerama"))
+		libxin.XineramaQueryScreens.restype = ctypes.POINTER(ScreenInfo)
+		libxin.XineramaQueryScreens.argtypes = [Display, ctypes.POINTER(ctypes.c_int)]
+		xin = cast(Xinerama, cast(object, libxin))
 		n = ctypes.c_int()
 		p = xin.XineramaQueryScreens(dpy, ctypes.byref(n))
 
@@ -260,7 +373,7 @@ def monitors():
 	return [Rect(0, 0, w, h)]
 
 
-def work_areas():
+def work_areas() -> list[Rect]:
 	"""Per-monitor work areas:"""
 	sw, sh = screen_size()
 	mons = monitors()
@@ -300,9 +413,9 @@ def work_areas():
 	return areas
 
 
-def monitor_of(rect, areas):
+def monitor_of(rect: Rect, areas: list[Rect]) -> int:
 	"""Index of the work area holding most rect"""
-	best, best_area = 0, -1
+	best, best_area = 0, -1.0
 
 	for i, a in enumerate(areas):
 		o = overlap(rect.x, rect.x2, a.x, a.x2) * overlap(rect.y, rect.y2, a.y, a.y2)
@@ -316,14 +429,14 @@ def monitor_of(rect, areas):
 
 
 # noinspection shadowing-names
-def neighbour(idx, direction, areas):
+def neighbour(idx: int, direction: str, areas: list[Rect]) -> int | None:
 	"""Index of the adjacent monitor in `direction`."""
 	cur = areas[idx]
 	horiz = direction in ("left", "right")
 	near = direction in ("left", "up")
-	pos = (lambda i: areas[i].cx) if horiz else (lambda i: areas[i].cy)
+	pos: Callable[[int], float] = (lambda i: areas[i].cx) if horiz else (lambda i: areas[i].cy)
 
-	aligned = []
+	aligned: list[int] = []
 	for i, a in enumerate(areas):
 		if i == idx:
 			continue
@@ -344,7 +457,7 @@ def neighbour(idx, direction, areas):
 	return None
 
 
-def cell_rect(area, cols, rows):
+def cell_rect(area: Rect, cols: Span, rows: Span) -> Rect:
 	halves_x = [area.x, area.x + area.w // 2, area.x2]
 	halves_y = [area.y, area.y + area.h // 2, area.y2]
 
@@ -360,9 +473,9 @@ def cell_rect(area, cols, rows):
 	return Rect(x, y, x2 - x, y2 - y)
 
 
-def detect_cell(frame, area):
+def detect_cell(frame: Rect, area: Rect) -> tuple[Span, Span] | tuple[None, None]:
 	"""Which grid cell the window currently occupies"""
-	spans = []
+	spans: list[float] = []
 
 	mx = area.x + area.w // 2
 	my = area.y + area.h // 2
@@ -384,7 +497,7 @@ def detect_cell(frame, area):
 	return (cols[0], cols[-1] + 1), (rows[0], rows[-1] + 1)
 
 
-def active_window():
+def active_window() -> int | None:
 	forced = os.environ.get("TILE_WINDOW")
 
 	if forced:
@@ -405,19 +518,19 @@ def active_window():
 	return win
 
 
-def frame_rect(win):
+def frame_rect(win: int) -> tuple[Rect, tuple[int, int, int, int]]:
 	x, y, w, h = geometry(win)
 	fe = prop(win, "_NET_FRAME_EXTENTS") or [0, 0, 0, 0]
 	l, r, t, b = fe[0], fe[1], fe[2], fe[3]
 	return Rect(x - l, y - t, w + l + r, h + t + b), (l, r, t, b)
 
 
-def unmaximize(win):
+def unmaximize(win: int) -> None:
 	st = prop(win, "_NET_WM_STATE") or []
 	wanted = [
 		atom("_NET_WM_STATE_MAXIMIZED_VERT"),
 		atom("_NET_WM_STATE_MAXIMIZED_HORZ"),
-		atom("_NET_WM_STATE_FULLSCREEN")
+		atom("_NET_WM_STATE_FULLSCREEN"),
 	]
 
 	if any(a in st for a in wanted):
@@ -427,12 +540,12 @@ def unmaximize(win):
 		time.sleep(0.02)
 
 
-def minimize(win):
+def minimize(win: int) -> None:
 	send_message(win, "WM_CHANGE_STATE", 3)
 	x11.XSync(dpy, False)
 
 
-def place(win, target):
+def place(win: int, target: Rect) -> None:
 	unmaximize(win)
 	_, (l, r, t, b) = frame_rect(win)
 	x, y, w, h = target.x, target.y, target.w, target.h
@@ -451,22 +564,29 @@ def place(win, target):
 	x11.XSync(dpy, False)
 
 
-def read_state():
+class State(TypedDict, total=False):
+	t: float
+	win: int
+	keys: list[int]
+	snap: bool
+
+
+def read_state() -> State:
 	try:
 		with open(STATE) as f:
-			return json.load(f)
+			return cast(State, json.load(f))
 	except Exception:
 		return {}
 
 
-def write_state(st):
+def write_state(st: State) -> None:
 	tmp = STATE + ".tmp"
 	with open(tmp, "w") as f:
 		json.dump(st, f)
 	os.replace(tmp, STATE)
 
 
-def cmd_quad(n):
+def cmd_quad(n: int) -> None:
 	win = active_window()
 	if not win:
 		return
@@ -475,7 +595,7 @@ def cmd_quad(n):
 	st = read_state()
 	keys = {n}
 
-	if st.get("win") == win and now - st.get("t", 0) < CHORD_HOLD:
+	if st.get("win") == win and st.get("keys") and now - st.get("t", 0) < CHORD_HOLD:
 		prev = set(st.get("keys", []))
 		keys |= prev
 		if keys == prev:  # key auto-repeat
@@ -511,14 +631,14 @@ def cmd_quad(n):
 	write_state({"t": time.time(), "win": win, "keys": sorted(keys)})
 
 
-def taskbar_windows():
+def taskbar_windows() -> list[int]:
 	"""Windows the panel lists, in the order it lists them."""
 
 	clients = prop(root, "_NET_CLIENT_LIST") or []
-	cur = prop(root, "_NET_CURRENT_DESKTOP")
-	cur = cur[0] if cur else 0
+	desktop = prop(root, "_NET_CURRENT_DESKTOP")
+	cur = desktop[0] if desktop else 0
 	skip = {atom(t) for t in SKIP_TYPES}
-	out = []
+	out: list[int] = []
 
 	for c in clients:
 		if skip & set(prop(c, "_NET_WM_WINDOW_TYPE") or []):
@@ -536,7 +656,7 @@ def taskbar_windows():
 	return out
 
 
-def cmd_focus(n):
+def cmd_focus(n: int) -> None:
 	wins = taskbar_windows()
 
 	if not 1 <= n <= len(wins):
@@ -546,16 +666,21 @@ def cmd_focus(n):
 	write_state({})
 
 
-def cmd_slot(n):
-	tab = keycode("Tab")
-
-	if tab and keys_held({tab}):
+def cmd_slot(n: int) -> None:
+	"""Super+N tiles (5 snaps to the centre shape); Super+Tab+N focuses, since X cannot grab Tab as a modifier."""
+	if held("Tab"):
 		cmd_focus(n)
+	elif n == 5:
+		cmd_snap()
 	else:
 		cmd_quad(n)
 
 
-def cmd_dir(direction):
+def cmd_dir(direction: str) -> None:
+	if held("5"):  # Super+5+arrow resizes the centred window
+		cmd_resize(direction)
+		return
+
 	win = active_window()
 	if not win:
 		return
@@ -588,7 +713,7 @@ def cmd_dir(direction):
 	write_state({})
 
 
-def cmd_full():
+def cmd_full() -> None:
 	win = active_window()
 	if win:
 		areas = work_areas()
@@ -597,22 +722,121 @@ def cmd_full():
 		write_state({})
 
 
-def cmd_center():
+# WM_NORMAL_HINTS flags (ICCCM XSizeHints)
+P_MIN_SIZE, P_MAX_SIZE, P_RESIZE_INC, P_BASE_SIZE = 1 << 4, 1 << 5, 1 << 6, 1 << 8
+
+
+def fit(win: int, w: int, h: int, extents: tuple[int, int, int, int]) -> tuple[int, int]:
+	"""Round a w x h frame down to a size the window's size hints (terminal cells, min/max) allow, as the WM would."""
+	s = prop(win, "WM_NORMAL_HINTS")
+	if not s or len(s) < 11:
+		return w, h
+
+	l, r, t, b = extents
+	cw, ch = w - l - r, h - t - b
+	flags = s[0]
+	has_base = flags & P_BASE_SIZE and len(s) >= 17
+	min_w, min_h = (s[5], s[6]) if flags & P_MIN_SIZE else (s[15], s[16]) if has_base else (0, 0)
+	base_w, base_h = (s[15], s[16]) if has_base else (min_w, min_h)
+
+	if flags & P_RESIZE_INC and s[9] > 0 and s[10] > 0:
+		cw = base_w + max(0, cw - base_w) // s[9] * s[9]
+		ch = base_h + max(0, ch - base_h) // s[10] * s[10]
+
+	if flags & P_MAX_SIZE and s[7] > 0 and s[8] > 0:
+		cw, ch = min(cw, s[7]), min(ch, s[8])
+
+	return max(cw, min_w) + l + r, max(ch, min_h) + t + b
+
+
+def middle(area: Rect, w: int, h: int) -> Rect:
+	return Rect(area.x + (area.w - w) // 2, area.y + (area.h - h) // 2, w, h)
+
+
+def center(win: int, area: Rect, w: int, h: int) -> None:
+	unmaximize(win)  # first, so a maximised window's restored size and borders are what gets measured below
+	before, extents = frame_rect(win)
+
+	# The WM applies the exact size and snaps to the hints a few ms later, so centre on the snapped size up front.
+	w, h = fit(win, w, h, extents)
+	place(win, middle(area, w, h))
+
+	if (w, h) == (before.w, before.h):
+		return
+
+	# Anything the hints don't cover (an app enforcing its own size): re-centre on what the window settled on.
+	got = before
+	for _ in range(10):
+		time.sleep(0.01)
+		got, _ = frame_rect(win)
+		if (got.w, got.h) != (before.w, before.h):
+			break
+
+	if (got.w, got.h) != (w, h):
+		place(win, middle(area, got.w, got.h))
+
+
+def cmd_center() -> None:
 	win = active_window()
 	if win:
 		areas = work_areas()
 		frame, _ = frame_rect(win)
-		a = areas[monitor_of(frame, areas)]
-		place(win, Rect(a.x + (a.w - frame.w) // 2, a.y + (a.h - frame.h) // 2, frame.w, frame.h))
+		center(win, areas[monitor_of(frame, areas)], frame.w, frame.h)
 		write_state({})
 
 
-def cmd_status():
+def cmd_snap() -> None:
+	"""Centre at the TILE_CENTER_W x TILE_CENTER_H share of the work area, whatever shape the window had."""
+	win = active_window()
+	if not win:
+		return
+
+	now = time.time()
+	st = read_state()
+
+	# Holding 5 auto-repeats; a repeat must neither re-snap nor undo a Super+5+arrow resize.
+	if st.get("win") == win and st.get("snap") and now - st.get("t", 0) < CHORD_HOLD:
+		st["t"] = now
+		write_state(st)
+		return
+
+	areas = work_areas()
+	frame, _ = frame_rect(win)
+	a = areas[monitor_of(frame, areas)]
+	w = max(1, min(int(a.w * CENTER_W), a.w - 2 * GAP))
+	h = max(1, min(int(a.h * CENTER_H), a.h - 2 * GAP))
+	center(win, a, w, h)
+	write_state({"t": time.time(), "win": win, "snap": True})
+
+
+def cmd_resize(direction: str) -> None:
+	"""Up/down grow/shrink every side, left/right only the sides; the window stays centred."""
+	win = active_window()
+	if not win:
+		return
+
+	areas = work_areas()
+	frame, _ = frame_rect(win)
+	a = areas[monitor_of(frame, areas)]
+	sign = 1 if direction in ("up", "right") else -1
+	dw, dh = int(a.w * STEP), int(a.h * STEP)
+	w, h = max(dw, min(frame.w + sign * dw, a.w - 2 * GAP)), frame.h
+
+	if direction in ("up", "down"):
+		h = max(dh, min(frame.h + sign * dh, a.h - 2 * GAP))
+
+	center(win, a, w, h)
+
+	# Keep the Super+5 hold open so a late repeat of 5 doesn't snap back over this resize.
+	write_state({"t": time.time(), "win": win, "snap": True})
+
+
+def cmd_status() -> None:
 	areas = work_areas()
 	print("screen      : %dx%d" % screen_size())
 
 	for i, (m, a) in enumerate(zip(monitors(), areas)):
-		print("monitor %d   : %s   work area %s" % (i, m, a))
+		print("monitor %d   : %s   work area %s" % (i, m.spec(), a.spec()))
 
 	win = active_window()
 
@@ -623,11 +847,11 @@ def cmd_status():
 	frame, fe = frame_rect(win)
 	idx = monitor_of(frame, areas)
 
-	print("active      : 0x%08x  frame %s  extents l%d r%d t%d b%d" % (win, frame, fe[0], fe[1], fe[2], fe[3]))
+	print("active      : 0x%08x  frame %s  extents l%d r%d t%d b%d" % (win, frame.spec(), fe[0], fe[1], fe[2], fe[3]))
 	print("on monitor  : %d   cell %s" % (idx, detect_cell(frame, areas[idx])))
 
 
-def main():
+def main() -> None:
 	args = sys.argv[1:]
 	if not args:
 		sys.exit(USAGE)
@@ -636,14 +860,16 @@ def main():
 	lock = open(LOCK, "w")
 	fcntl.flock(lock, fcntl.LOCK_EX)
 
-	if cmd == "quad" and len(args) > 1 and args[1] in SLOTS:
+	if cmd == "quad" and len(args) > 1 and args[1] in QUADS:
 		cmd_quad(int(args[1]))
 	elif cmd == "slot" and len(args) > 1 and args[1] in SLOTS:
 		cmd_slot(int(args[1]))
 	elif cmd == "focus" and len(args) > 1 and args[1] in SLOTS:
 		cmd_focus(int(args[1]))
-	elif cmd == "dir" and len(args) > 1 and args[1] in ("left", "right", "up", "down"):
+	elif cmd == "dir" and len(args) > 1 and args[1] in DIRECTIONS:
 		cmd_dir(args[1])
+	elif cmd == "resize" and len(args) > 1 and args[1] in DIRECTIONS:
+		cmd_resize(args[1])
 	elif cmd == "full":
 		cmd_full()
 	elif cmd == "center":
