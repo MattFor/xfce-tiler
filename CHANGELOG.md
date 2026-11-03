@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 01:55 CEST 03-11-2026
 
 ### Fixed
 
@@ -9,3 +9,5 @@
 ## [1.0.0] - 21:24 CEST 05-10-2026
 
 Last version for a long time, every basic feature I need's already here
+
+[1.1.0]: https://github.com/MattFor/xfce-tiler/releases/tag/v1.1.0
