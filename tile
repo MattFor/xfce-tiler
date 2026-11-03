@@ -43,7 +43,7 @@ QUAD = {1: (0, 0), 2: (0, 1), 3: (1, 0), 4: (1, 1)}
 MINIMIZE = {2, 3}
 
 QUADS = ("1", "2", "3", "4")
-SLOTS = QUADS + ("5",)
+SLOTS = (*QUADS, "5")
 DIRECTIONS = ("left", "right", "up", "down")
 
 # Window types the panel's task list never shows.
@@ -272,7 +272,7 @@ def held(name: str) -> bool:
 
 @final
 class Rect:
-	__slots__ = ("x", "y", "w", "h")
+	__slots__ = ("h", "w", "x", "y")
 
 	def __init__(self, x: float, y: float, w: float, h: float) -> None:
 		self.x, self.y, self.w, self.h = int(x), int(y), int(w), int(h)
@@ -295,7 +295,7 @@ class Rect:
 
 	def spec(self) -> str:
 		"""X geometry spec, WxH+X+Y."""
-		return "%dx%d+%d+%d" % (self.w, self.h, self.x, self.y)
+		return f"{int(self.w)}x{int(self.h)}+{int(self.x)}+{int(self.y)}"
 
 
 def overlap(a1: float, a2: float, b1: float, b2: float) -> float:
@@ -521,8 +521,8 @@ def active_window() -> int | None:
 def frame_rect(win: int) -> tuple[Rect, tuple[int, int, int, int]]:
 	x, y, w, h = geometry(win)
 	fe = prop(win, "_NET_FRAME_EXTENTS") or [0, 0, 0, 0]
-	l, r, t, b = fe[0], fe[1], fe[2], fe[3]
-	return Rect(x - l, y - t, w + l + r, h + t + b), (l, r, t, b)
+	left, right, top, bottom = fe[0], fe[1], fe[2], fe[3]
+	return Rect(x - left, y - top, w + left + right, h + top + bottom), (left, right, top, bottom)
 
 
 def unmaximize(win: int) -> None:
@@ -547,7 +547,7 @@ def minimize(win: int) -> None:
 
 def place(win: int, target: Rect) -> None:
 	unmaximize(win)
-	_, (l, r, t, b) = frame_rect(win)
+	_, (left, right, top, bottom) = frame_rect(win)
 	x, y, w, h = target.x, target.y, target.w, target.h
 
 	if GTK_SHADOW:
@@ -560,7 +560,7 @@ def place(win: int, target: Rect) -> None:
 
 	# With NorthWest gravity x/y address the frame, but w/h are the client size.
 	flags = 0 | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (2 << 12)
-	send_message(win, "_NET_MOVERESIZE_WINDOW", flags, x, y, max(1, w - l - r), max(1, h - t - b))
+	send_message(win, "_NET_MOVERESIZE_WINDOW", flags, x, y, max(1, w - left - right), max(1, h - top - bottom))
 	x11.XSync(dpy, False)
 
 
@@ -653,7 +653,12 @@ def taskbar_windows() -> list[int]:
 
 		out.append(c)
 
-	return out
+	# _NET_CLIENT_LIST is mapping order; the panel stamps each window with its button's position, so sort by that.
+	def button(c: int) -> tuple[float, float]:
+		g = prop(c, "_NET_WM_ICON_GEOMETRY")
+		return (g[1], g[0]) if g and len(g) >= 2 else (float("inf"), 0)
+
+	return sorted(out, key=button)
 
 
 def cmd_focus(n: int) -> None:
@@ -696,9 +701,7 @@ def cmd_dir(direction: str) -> None:
 
 	if span is None or other is None:  # untiled: half in that direction
 		span, other = ((0, 1) if near else (1, 2)), (0, 2)
-	elif span == (0, 2):  # full axis: shrink to that half
-		span = (0, 1) if near else (1, 2)
-	elif span == ((1, 2) if near else (0, 1)):  # opposite half: cross over
+	elif span == (0, 2) or span == ((1, 2) if near else (0, 1)):  # full axis or opposite half: that half
 		span = (0, 1) if near else (1, 2)
 	else:  # already at that edge
 		nb = neighbour(idx, direction, areas)
@@ -732,8 +735,8 @@ def fit(win: int, w: int, h: int, extents: tuple[int, int, int, int]) -> tuple[i
 	if not s or len(s) < 11:
 		return w, h
 
-	l, r, t, b = extents
-	cw, ch = w - l - r, h - t - b
+	left, right, top, bottom = extents
+	cw, ch = w - left - right, h - top - bottom
 	flags = s[0]
 	has_base = flags & P_BASE_SIZE and len(s) >= 17
 	min_w, min_h = (s[5], s[6]) if flags & P_MIN_SIZE else (s[15], s[16]) if has_base else (0, 0)
@@ -746,7 +749,7 @@ def fit(win: int, w: int, h: int, extents: tuple[int, int, int, int]) -> tuple[i
 	if flags & P_MAX_SIZE and s[7] > 0 and s[8] > 0:
 		cw, ch = min(cw, s[7]), min(ch, s[8])
 
-	return max(cw, min_w) + l + r, max(ch, min_h) + t + b
+	return max(cw, min_w) + left + right, max(ch, min_h) + top + bottom
 
 
 def middle(area: Rect, w: int, h: int) -> Rect:
@@ -833,10 +836,10 @@ def cmd_resize(direction: str) -> None:
 
 def cmd_status() -> None:
 	areas = work_areas()
-	print("screen      : %dx%d" % screen_size())
+	print("screen      : {}x{}".format(*screen_size()))
 
 	for i, (m, a) in enumerate(zip(monitors(), areas)):
-		print("monitor %d   : %s   work area %s" % (i, m.spec(), a.spec()))
+		print(f"monitor {i}   : {m.spec()}   work area {a.spec()}")
 
 	win = active_window()
 
@@ -847,8 +850,8 @@ def cmd_status() -> None:
 	frame, fe = frame_rect(win)
 	idx = monitor_of(frame, areas)
 
-	print("active      : 0x%08x  frame %s  extents l%d r%d t%d b%d" % (win, frame.spec(), fe[0], fe[1], fe[2], fe[3]))
-	print("on monitor  : %d   cell %s" % (idx, detect_cell(frame, areas[idx])))
+	print(f"active      : 0x{win:08x}  frame {frame.spec()}  extents l{fe[0]} r{fe[1]} t{fe[2]} b{fe[3]}")
+	print(f"on monitor  : {idx}   cell {detect_cell(frame, areas[idx])}")
 
 
 def main() -> None:
@@ -857,7 +860,7 @@ def main() -> None:
 		sys.exit(USAGE)
 
 	cmd = args[0]
-	lock = open(LOCK, "w")
+	lock = open(LOCK, "w")  # noqa: SIM115 -- held until exit: the flock serialises overlapping key presses
 	fcntl.flock(lock, fcntl.LOCK_EX)
 
 	if cmd == "quad" and len(args) > 1 and args[1] in QUADS:

@@ -10,3 +10,4 @@ __pycache__
 *.prev
 
 .venv
+.pycheck/
