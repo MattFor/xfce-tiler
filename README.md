@@ -6,21 +6,6 @@
 
 Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (works across monitors).
 
-```text
-        Super+1 │ Super+3          1+2 = left half      1+3 = top half
-        ────────┼────────          3+4 = right half     2+4 = bottom half
-        Super+2 │ Super+4          1+4 = maximise       2+3 = minimise
-
-        Super+5 = centre shape   hold 5 + arrows = resize around the centre
-```
-
-## Parts
-
-| File      | Purpose                                   |
-| --------- | ----------------------------------------- |
-| `tile`    | The whole thing                           |
-| `install` | Installs it and writes the XFCE shortcuts |
-
 ## Requirements
 
 - Linux
@@ -37,7 +22,24 @@ Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (
 ./install --dry-run --all
 ```
 
-## Shortcuts
+### Parts
+
+| File      | Purpose                                   |
+| --------- | ----------------------------------------- |
+| `tile`    | The whole thing                           |
+| `install` | Installs it and writes the XFCE shortcuts |
+
+## Usage
+
+```text
+        Super+1 │ Super+3          1+2 = left half      1+3 = top half
+        ────────┼────────          3+4 = right half     2+4 = bottom half
+        Super+2 │ Super+4          1+4 = maximise       2+3 = minimise
+
+        Super+5 = centre shape   hold 5 + arrows = resize around the centre
+```
+
+### Shortcuts
 
 Settings -> Keyboard -> Application Shortcuts:
 
@@ -55,7 +57,7 @@ Settings -> Keyboard -> Application Shortcuts:
 
 Everything happens on the monitor the window is already on. The numbers are not monitor numbers.
 
-## Chords
+### Chords
 
 | Chord           | Result      |
 | --------------- | ----------- |
@@ -67,7 +69,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 | `Super+2+3`     | minimise    |
 | `Super+1+2+3+4` | maximise    |
 
-## Arrows
+### Arrows
 
 | Where the window is        | `Super+Left` does                                       |
 | -------------------------- | ------------------------------------------------------- |
@@ -77,7 +79,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 | left half at the edge      | the monitor to the left, entering as its **right** half |
 | left half, no monitor left | left half, top to bottom                                |
 
-## Centre and resize
+### Centre and resize
 
 | Chord           | Result                                 |
 | --------------- | -------------------------------------- |
@@ -86,11 +88,11 @@ Everything happens on the monitor the window is already on. The numbers are not 
 | `Super+5+Right` | wider (left and right sides grow)      |
 | `Super+5+Left`  | narrower (left and right sides shrink) |
 
-## Focus
+### Focus
 
 `Super+Tab+1..5` focuses the Nth window on the taskbar, restoring it if it is minimised.
 
-## Tuning
+### Tuning
 
 | Variable          | Default | Meaning                                                 |
 | ----------------- | ------- | ------------------------------------------------------- |
