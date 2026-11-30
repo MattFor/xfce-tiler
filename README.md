@@ -1,4 +1,4 @@
-# xfce-tiler
+# XFCE Tiler
 
 [![CI](https://github.com/MattFor/xfce-tiler/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/xfce-tiler/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/MattFor/xfce-tiler)](https://github.com/MattFor/xfce-tiler/releases/latest)
