@@ -28,10 +28,10 @@ STATE = os.path.join(RUNTIME, "tile-wm.state")
 
 USAGE = """usage: tile <command>
 
-  slot 1-5 - tile into quadrant N (5 snaps to the centre shape); focus the Nth window on the taskbar instead while Tab is held down
-  focus 1-5 - focus the Nth window on the taskbar
+  slot 1-9 - tile into quadrant 1-4 (5 snaps to the centre shape); focus the Nth window on the taskbar instead while ` is held down
+  focus <1-9|left|right> - focus the Nth window on the taskbar, or cycle previous/next
   quad 1-4 - tile into quadrant N (hold several to span their bounding box)
-  dir <left|right|up|down> - step the window; resize it instead while 5 is held down
+  dir <left|right|up|down> - step the window; resize it while 5 is held down, or cycle taskbar focus left/right while ` is held down
   resize <left|right|up|down> - centred; up/down grow/shrink every side, left/right narrow/widen
   full
   center - centre, size kept
@@ -44,7 +44,9 @@ MINIMIZE = {2, 3}
 
 QUADS = ("1", "2", "3", "4")
 SLOTS = (*QUADS, "5")
+FOCUS_SLOTS = (*SLOTS, "6", "7", "8", "9")
 DIRECTIONS = ("left", "right", "up", "down")
+CYCLE_DIRS = ("left", "right")
 
 # Window types the panel's task list never shows.
 SKIP_TYPES = (
@@ -671,17 +673,36 @@ def cmd_focus(n: int) -> None:
 	write_state({})
 
 
+def cmd_cycle(delta: int) -> None:
+	"""Focus the previous (-1) or next (+1) window on the taskbar, wrapping around."""
+	wins = taskbar_windows()
+
+	if not wins:
+		return
+
+	win = active_window()
+	idx = (wins.index(win) + delta) % len(wins) if win in wins else (0 if delta > 0 else -1)
+
+	send_message(wins[idx], "_NET_ACTIVE_WINDOW", 2, 0, 0)
+	write_state({})
+
+
 def cmd_slot(n: int) -> None:
-	"""Super+N tiles (5 snaps to the centre shape); Super+Tab+N focuses, since X cannot grab Tab as a modifier."""
-	if held("Tab"):
+	"""Super+1..5 tile (5 snaps to the centre shape); Super+`+1..9 focus, since X cannot grab ` as a modifier."""
+	if held("grave"):
 		cmd_focus(n)
 	elif n == 5:
 		cmd_snap()
-	else:
+	elif n in QUAD:
 		cmd_quad(n)
 
 
 def cmd_dir(direction: str) -> None:
+	if held("grave"):  # Super+`+left/right cycles focus between taskbar windows
+		if direction in CYCLE_DIRS:
+			cmd_cycle(-1 if direction == "left" else 1)
+		return
+
 	if held("5"):  # Super+5+arrow resizes the centred window
 		cmd_resize(direction)
 		return
@@ -865,10 +886,12 @@ def main() -> None:
 
 	if cmd == "quad" and len(args) > 1 and args[1] in QUADS:
 		cmd_quad(int(args[1]))
-	elif cmd == "slot" and len(args) > 1 and args[1] in SLOTS:
+	elif cmd == "slot" and len(args) > 1 and args[1] in FOCUS_SLOTS:
 		cmd_slot(int(args[1]))
-	elif cmd == "focus" and len(args) > 1 and args[1] in SLOTS:
+	elif cmd == "focus" and len(args) > 1 and args[1] in FOCUS_SLOTS:
 		cmd_focus(int(args[1]))
+	elif cmd == "focus" and len(args) > 1 and args[1] in CYCLE_DIRS:
+		cmd_cycle(-1 if args[1] == "left" else 1)
 	elif cmd == "dir" and len(args) > 1 and args[1] in DIRECTIONS:
 		cmd_dir(args[1])
 	elif cmd == "resize" and len(args) > 1 and args[1] in DIRECTIONS:

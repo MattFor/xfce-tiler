@@ -90,7 +90,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 
 ### Focus
 
-`Super+Tab+1..5` focuses the Nth window on the taskbar, restoring it if it is minimised.
+``Super+`+1..9`` focuses the Nth window on the taskbar, restoring it if it is minimised. ``Super+`+Left`` and ``Super+`+Right`` step to the previous or next taskbar window.
 
 ### Tuning
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- ``Super+`+6..9`` focuses taskbar windows 6 to 9.
+- ``Super+`+Left`` and ``Super+`+Right`` step to the previous or next taskbar window.
+
+### Changed
+
+- The focus chord is ``Super+`+N``, no longer `Super+Tab+N`. Run `./install --shortcuts` again to bind the new keys.
+
 ## [1.1.0] - 01:55 CEST 03-11-2026
 
 ### Fixed

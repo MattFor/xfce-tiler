@@ -3,7 +3,7 @@
 # Install xfce-tiler for the current user.
 #
 #   ./install                 into ~/.local/bin
-#   ./install --shortcuts     bind Super+1..5, Super+arrows and Super+Tab
+#   ./install --shortcuts     bind Super+1..9, Super+arrows and Super+`
 #   ./install --all           all of the above
 #   ./install --dry-run       print what would happen
 
@@ -21,6 +21,10 @@ BINDINGS="<Super>1:slot 1
 <Super>3:slot 3
 <Super>4:slot 4
 <Super>5:slot 5
+<Super>6:slot 6
+<Super>7:slot 7
+<Super>8:slot 8
+<Super>9:slot 9
 <Super>Left:dir left
 <Super>Right:dir right
 <Super>Up:dir up
@@ -123,19 +127,16 @@ if [ "$DO_SHORTCUTS" = 1 ]; then
         done
 
         if [ "$DRY" = 1 ]; then
-            say "  would free <Super>Tab from xfwm4 so tile can read it as a chord"
+            say "  would swallow <Super>grave so tile can read \` as a chord"
         else
             xfconf-query -c xfce4-keyboard-shortcuts \
-                -p "/xfwm4/custom/<Super>Tab" -n -t string -s "empty" \
-                >/dev/null 2>&1 || true
-            xfconf-query -c xfce4-keyboard-shortcuts \
-                -p "/commands/custom/<Super>Tab" -r >/dev/null 2>&1 || true
+                -p "/commands/custom/<Super>grave" -r >/dev/null 2>&1 || true
             if xfconf-query -c xfce4-keyboard-shortcuts \
-                -p "/commands/custom/<Super>Tab" -n -t string -s "/bin/true" \
+                -p "/commands/custom/<Super>grave" -n -t string -s "/bin/true" \
                 >/dev/null 2>&1; then
-                say "  <Super>Tab -> swallowed (chord modifier for Super+Tab+1..5)"
+                say "  <Super>grave -> swallowed (chord modifier for Super+\`+1..9 and Super+\`+Left/Right)"
             else
-                say "  FAILED to swallow <Super>Tab; Tab may reach the focused app :("
+                say "  FAILED to swallow <Super>grave; \` may reach the focused app :("
             fi
         fi
     fi
