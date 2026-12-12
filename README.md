@@ -6,6 +6,8 @@
 
 Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (works across monitors).
 
+![An XFCE desktop where tile put a Mousepad window in the left half and two terminals in the right quarters](docs/images/tiled-desktop.png)
+
 ## Requirements
 
 - Linux
