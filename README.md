@@ -27,7 +27,7 @@ Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (
 ### Parts
 
 | File      | Purpose                                   |
-| --------- | ----------------------------------------- |
+|-----------|-------------------------------------------|
 | `tile`    | The whole thing                           |
 | `install` | Installs it and writes the XFCE shortcuts |
 
@@ -46,7 +46,7 @@ Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (
 Settings -> Keyboard -> Application Shortcuts:
 
 | Key           | Command          | Result                                         |
-| ------------- | ---------------- | ---------------------------------------------- |
+|---------------|------------------|------------------------------------------------|
 | `Super+1`     | `tile quad 1`    | top-left quarter                               |
 | `Super+2`     | `tile quad 2`    | bottom-left quarter                            |
 | `Super+3`     | `tile quad 3`    | top-right quarter                              |
@@ -62,7 +62,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 ### Chords
 
 | Chord           | Result      |
-| --------------- | ----------- |
+|-----------------|-------------|
 | `Super+1+2`     | left half   |
 | `Super+3+4`     | right half  |
 | `Super+1+3`     | top half    |
@@ -74,7 +74,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 ### Arrows
 
 | Where the window is        | `Super+Left` does                                       |
-| -------------------------- | ------------------------------------------------------- |
+|----------------------------|---------------------------------------------------------|
 | not tiled                  | left half, full height                                  |
 | full width                 | left half, rows kept                                    |
 | right half                 | left half, rows kept                                    |
@@ -84,7 +84,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 ### Centre and resize
 
 | Chord           | Result                                 |
-| --------------- | -------------------------------------- |
+|-----------------|----------------------------------------|
 | `Super+5+Up`    | bigger on every side                   |
 | `Super+5+Down`  | smaller on every side                  |
 | `Super+5+Right` | wider (left and right sides grow)      |
@@ -97,7 +97,7 @@ Everything happens on the monitor the window is already on. The numbers are not 
 ### Tuning
 
 | Variable          | Default | Meaning                                                 |
-| ----------------- | ------- | ------------------------------------------------------- |
+|-------------------|---------|---------------------------------------------------------|
 | `TILE_GAP`        | `0`     | Pixels between tiles and around the screen edge         |
 | `TILE_CHORD_WAIT` | `0.08`  | Seconds spent watching for a simultaneous second key    |
 | `TILE_CHORD_HOLD` | `0.45`  | Seconds a chord stays open for a late second key        |
