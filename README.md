@@ -6,7 +6,7 @@
 
 Extremely simple quadrant, half and directional window tiling for XFCE / xfwm4 (works across monitors).
 
-![One XFCE desktop four times: four windows overlapping before tiling, the same windows in the four quarters (Super+1 to 4), a left half with two right quarters and TILE_GAP=12, and a terminal in the Super+5 centre shape over them](docs/images/showcase.png)
+![Four overlapping windows on an XFCE desktop go to the four quarters with Super+1 to 4, then to halves with Super+1+2 and Super+3+4, to the centre with Super+5, and to full size with Super+1+4](docs/images/showcase.gif)
 
 ## Requirements
 
@@ -47,10 +47,10 @@ Settings -> Keyboard -> Application Shortcuts:
 
 | Key           | Command          | Result                                         |
 |---------------|------------------|------------------------------------------------|
-| `Super+1`     | `tile quad 1`    | top-left quarter                               |
-| `Super+2`     | `tile quad 2`    | bottom-left quarter                            |
-| `Super+3`     | `tile quad 3`    | top-right quarter                              |
-| `Super+4`     | `tile quad 4`    | bottom-right quarter                           |
+| `Super+1`     | `tile slot 1`    | top-left quarter                               |
+| `Super+2`     | `tile slot 2`    | bottom-left quarter                            |
+| `Super+3`     | `tile slot 3`    | top-right quarter                              |
+| `Super+4`     | `tile slot 4`    | bottom-right quarter                           |
 | `Super+5`     | `tile slot 5`    | 84% x 76% of the work area, centred            |
 | `Super+Left`  | `tile dir left`  | step left, then onto the monitor to the left   |
 | `Super+Right` | `tile dir right` | step right, then onto the monitor to the right |
